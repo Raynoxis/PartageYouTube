@@ -1,0 +1,8 @@
+[Unit]
+Description=Frigate watchdog (restart when frozen or leaking)
+# homelab-stacks.service lance mes conteneurs : mets le service qui lance les tiens.
+After=homelab-stacks.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /chemin/vers/Frigate/frigate-watchdog.py

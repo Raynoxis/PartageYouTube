@@ -1,0 +1,179 @@
+# Extrait de config.yml (Frigate 0.18), a fusionner dans la tienne.
+# cameraOuest = la camera motorisee qui lit les plaques ; cameraEst = la camera fixe qui voit l'allee.
+# A remplir : adresses, comptes et mots de passe (tout ce qui est en MAJUSCULES).
+
+mqtt:
+  host: IP_A_REMPLIR
+  port: 1883
+  user: A_REMPLIR
+  password: A_REMPLIR
+  stats_interval: 60
+
+ffmpeg:
+  # Decodage des flux camera sur l'iGPU Intel. Le Coral reste dedie aux
+  # inferences de detection d'objets.
+  hwaccel_args: preset-intel-qsv-h264
+
+detectors:
+  # Coral USB : detection d'objets standard pour Est, Sud et Nord.
+  coral:
+    type: edgetpu
+    device: usb
+
+lpr:
+  # Support LPR global. Seul le pipeline dedie Ouest (Tapo C500) l'active au
+  # niveau camera.
+  enabled: true
+  # Les captures de debug sont sans retention : activer uniquement pour regler.
+  debug_save_plates: false
+  # Normalise les separateurs OCR courants avant de stocker les plaques.
+  replace_rules:
+    - pattern: '[·•]'
+      replacement: '-'
+    - pattern: '[._= ]'
+      replacement: '-'
+    - pattern: -+
+      replacement: '-'
+    - pattern: ^-|-$
+      replacement: ''
+
+cameras:
+  cameraEst:
+    lpr:
+      enabled: false
+    ffmpeg:
+      inputs:
+        - path: rtsp://UTILISATEUR:MOT_DE_PASSE@IP_CAMERA:554/stream1
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+            - audio
+
+        - path: rtsp://UTILISATEUR:MOT_DE_PASSE@IP_CAMERA:554/stream1
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+
+      output_args:
+        record: preset-record-generic-audio-aac
+
+      hwaccel_args: preset-intel-qsv-h264
+
+    live:
+      streams:
+        cameraEst_sub: cameraEst_sub
+    detect:
+      width: 1280
+      height: 720
+      fps: 5
+      enabled: true
+
+    objects:
+      # Personnes pour les alertes ; voitures pour faire viser la copro a la
+      # Tapo Ouest quand une voiture bouge dans l'allee.
+      track:
+        - person
+        - car
+
+      mask:
+
+        object_mask_1:
+          friendly_name: Object Mask 1
+          enabled: true
+          coordinates:
+            0.927,0.467,0.933,0.535,0.958,0.68,0.954,0.723,0.976,0.912,0.998,0.884,1,0,0.751,0,0.964,0.207,0.961,0.274,0.961,0.336
+      filters:
+        person:
+          # Demarre le suivi tot, puis exige un score stable pour valider.
+          min_score: 0.3
+          threshold: 0.7
+        car:
+          mask:
+            # Place du SUV gare : ses cadres finissent toujours en bas de
+            # l'image, un bandeau suffit et laisse la route libre au-dessus.
+            suv_gare:
+              friendly_name: SUV gare
+              enabled: true
+              coordinates: 0,0.85,0.6,0.85,0.6,1,0,1
+
+    zones:
+      # Route du mur du haut jusqu'au bas des voitures qui passent (Frigate
+      # teste le bas du cadre : 0.47-0.65 sur les passages du 10 au 12 nov.),
+      # devant le portail jusqu'a x 0.70, coin haut droit coupe pour la course
+      # du vantail haut. Une voiture en mouvement ici fait tourner la Tapo
+      # Ouest sur le preset copro (automatisation HA).
+      # Voitures seulement : ce sont elles qui portent une plaque a lire.
+      allee_est:
+        friendly_name: Allee Est
+        coordinates: 0,0.15,0.35,0.15,0.56,0.18,0.62,0.45,0.7,0.45,0.7,0.68,0,0.68
+        objects:
+          - car
+
+    motion:
+      mask:
+        motion_mask_1:
+          friendly_name: Motion Mask 1
+          enabled: true
+          coordinates:
+            0.96,0.329,0.926,0.459,0.931,0.539,0.954,0.674,0.95,0.726,0.974,0.918,1,0.883,1,0,0.749,0,0.964,0.209,0.956,0.275
+      threshold: 30
+      contour_area: 70
+      improve_contrast: true
+
+  # Pipeline LPR dedie : flux pleine resolution, modele LPR local secondaire,
+  # sans detecteur d'objets standard. La Tapo C500 alterne entre ses presets
+  # "rue" et "copro" (app Tapo) selon l'allee Est. Enregistre quand ca bouge,
+  # 2 jours, pour revoir un passage rate (depuis le 2026-11-25).
+  cameraOuest:
+    type: lpr
+    onvif:
+      # PTZ pilote par MQTT frigate/cameraOuest/ptz (preset_rue, preset_copro).
+      host: IP_A_REMPLIR
+      port: 2020
+      user: A_REMPLIR
+      password: A_REMPLIR
+    ffmpeg:
+      # Le Wi-Fi de la Tapo sature : chaque relance de ffmpeg fait fuir ~13 Mo
+      # dans frigate.capture (OOM le 2026-11-13). 30 s entre deux relances au
+      # lieu de 10 ; frigate-watchdog relance Frigate au-dela de 1,5 Go.
+      retry_interval: 30
+      inputs:
+        - path: rtsp://UTILISATEUR:MOT_DE_PASSE@IP_CAMERA:554/stream1
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+
+      hwaccel_args: preset-intel-qsv-h264
+
+    lpr:
+      enabled: true
+
+    record:
+      enabled: true
+      continuous:
+        days: 0
+      motion:
+        days: 2
+
+    detect:
+      width: 1920
+      height: 1080
+      fps: 5
+      # La LPR dediee a besoin de detect actif ; c'etait deja le cas par l'etat
+      # memorise dans .runtime_state.json, que Git ne garde pas.
+      enabled: true
+
+    motion:
+      threshold: 30
+      contour_area: 60
+      improve_contrast: false
+      # Ignore l'horodatage incruste pour ne pas declencher le pipeline LPR.
+      mask:
+
+        motion_mask_1:
+          friendly_name: Motion Mask 1
+          enabled: true
+          coordinates: 0,0,0.44,0,0.44,0.10,0,0.10
+    objects:
+      track: []

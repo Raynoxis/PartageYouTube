@@ -1,0 +1,26 @@
+# Quatre memoires pour le portail. initial est recharge a chaque demarrage de
+# Home Assistant : la liste des plaques se modifie ici, pas seulement dans l'interface.
+# Ne laisse aucune plaque d'exemple : avec la tolerance, ses voisines ouvriraient aussi.
+portail_lpr_whitelist:
+  name: Portail LPR whitelist
+  icon: mdi:car-key
+  initial: "AA-123-AA,BB-456-BB"
+  max: 255
+
+portail_lpr_last_event_id:
+  name: Portail LPR dernier event
+  icon: mdi:identifier
+  initial: ""
+  max: 64
+
+portail_lpr_last_plate:
+  name: Portail LPR derniere plaque
+  icon: mdi:card-text-outline
+  initial: ""
+  max: 32
+
+portail_lpr_last_open_ts:
+  name: Portail LPR dernier open ts
+  icon: mdi:clock-outline
+  initial: "0"
+  max: 16

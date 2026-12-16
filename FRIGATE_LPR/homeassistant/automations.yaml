@@ -1,0 +1,225 @@
+# A ajouter a automations.yaml. Quatre automatisations :
+#  1. ouvrir le portail sur une plaque autorisee, a une erreur de lecture pres ;
+#  2. noter l'heure de chaque ouverture, d'ou qu'elle vienne ;
+#  3. tourner la camera vers l'allee quand une voiture y bouge, sinon vers la rue ;
+#  4. relayer les alertes du chien de garde (remplace script.discord_ops_notify par ta notification).
+# A adapter : cover.portail, les boutons TON_BOUTON_…, notify.mobile_app_TON_TELEPHONE.
+
+- id: '1777994100000'
+  alias: 'Portail : Ouvrir sur plaque autorisee (Tapo)'
+  description: >-
+    Ouvre le portail quand la camera des plaques lit une plaque de la liste.
+    Une lecture d'au moins 6 caracteres est acceptee a une erreur pres
+    (lettre en trop, en moins ou fausse), W et V etant tenus pour egaux, de
+    meme que Q, O, D et 0 : ce sont les confusions du lecteur de Frigate.
+    Si deux plaques autorisees conviennent, rien ne s'ouvre.
+  triggers:
+  - trigger: mqtt
+    topic: frigate/tracked_object_update
+  conditions:
+  - condition: template
+    value_template: "{{\n  trigger.payload_json is mapping\n  and trigger.payload_json.type
+      == 'lpr'\n  and trigger.payload_json.camera == 'cameraOuest'\n
+      \ and (trigger.payload_json.plate | default('', true) | string | length > 0)\n}}"
+  actions:
+  - variables:
+      event_id: '{{ trigger.payload_json.id | string }}'
+      plaque_brute: '{{ trigger.payload_json.plate | string }}'
+      plaque_alnum: "{{\n  plaque_brute\n  | upper\n  | replace('·', '-')\n  | replace('•',
+        '-')\n  | replace('.', '-')\n  | replace('_', '-')\n  | replace(' ', '-')\n
+        \ | regex_replace(find='[^A-Z0-9-]', replace='')\n  | regex_replace(find='-+',
+        replace='-')\n  | regex_replace(find='(^-|-$)', replace='')\n  | regex_replace(find='[^A-Z0-9]',
+        replace='')\n}}"
+      plaque_fr7: '{%- set brut = plaque_alnum | string -%} {%- set extrait = brut
+        | regex_replace(find=''^.*?([A-Z]{2}[0-9]{3}[A-Z]{2}).*$'', replace=''\\g<1>'')
+        -%} {%- set exact = brut | regex_findall(find=''^[A-Z]{2}[0-9]{3}[A-Z]{2}$'')
+        -%} {{ extrait if ((exact | count > 0) or (extrait != brut)) else '''' }}'
+      plaque_cle: '{{ plaque_fr7 if plaque_fr7 != '''' else (plaque_alnum | string)
+        }}'
+      plaque_normalisee: '{{ plaque_fr7[0:2] ~ ''-'' ~ plaque_fr7[2:5] ~ ''-'' ~ plaque_fr7[5:7]
+        if plaque_fr7 != '''' else (plaque_alnum | string) }}'
+      whitelist_cle_index: "{%- set brut = states('input_text.portail_lpr_whitelist')
+        | upper -%} {%- set brut = brut.replace('\\n', ',').replace(';', ',') -%}
+        {%- set ns = namespace(items=[]) -%} {%- for item in brut.split(',') -%}\n
+        \ {%- set p_raw = item\n    | trim\n    | replace('·', '-')\n    | replace('•',
+        '-')\n    | replace('.', '-')\n    | replace('_', '-')\n    | replace(' ',
+        '-')\n    | regex_replace(find='[^A-Z0-9-]', replace='')\n    | regex_replace(find='-+',
+        replace='-')\n    | regex_replace(find='(^-|-$)', replace='')\n    | regex_replace(find='[^A-Z0-9]',
+        replace='')\n  -%}\n  {%- set extrait = p_raw | regex_replace(find='^.*?([A-Z]{2}[0-9]{3}[A-Z]{2}).*$',
+        replace='\\\\g<1>') -%}\n  {%- set exact = p_raw | regex_findall(find='^[A-Z]{2}[0-9]{3}[A-Z]{2}$')
+        -%}\n  {%- set p = extrait if ((exact | count > 0) or (extrait != p_raw))
+        else p_raw -%}\n  {%- if p != '' -%}\n    {%- set ns.items = ns.items + [p]
+        -%}\n  {%- endif -%}\n{%- endfor -%} |{{ ns.items | join('|') }}|"
+      plaque_autorisee: >-
+        {%- set liste = whitelist_cle_index.split('|') | reject('eq', '') | list -%}
+        {%- set p = plaque_cle | string -%}
+        {%- set ns = namespace(trouve=[]) -%}
+        {%- if p in liste -%}
+        {%- set ns.trouve = [p] -%}
+        {%- elif p | length >= 6 -%}
+        {%- set cp = p | replace('Q', 'O') | replace('D', 'O') | replace('0', 'O') | replace('W', 'V') -%}
+        {%- for w in liste -%}
+        {%- set cw = w | replace('Q', 'O') | replace('D', 'O') | replace('0', 'O') | replace('W', 'V') -%}
+        {%- set m = namespace(ok=false, diff=0) -%}
+        {%- if cp | length == cw | length -%}
+        {%- for i in range(cw | length) -%}
+        {%- if cp[i] != cw[i] -%}{%- set m.diff = m.diff + 1 -%}{%- endif -%}
+        {%- endfor -%}
+        {%- set m.ok = m.diff <= 1 -%}
+        {%- elif cp | length + 1 == cw | length -%}
+        {%- for i in range(cw | length) -%}
+        {%- if cw[:i] ~ cw[i + 1:] == cp -%}{%- set m.ok = true -%}{%- endif -%}
+        {%- endfor -%}
+        {%- elif cp | length == cw | length + 1 -%}
+        {%- for i in range(cp | length) -%}
+        {%- if cp[:i] ~ cp[i + 1:] == cw -%}{%- set m.ok = true -%}{%- endif -%}
+        {%- endfor -%}
+        {%- endif -%}
+        {%- if m.ok and w not in ns.trouve -%}{%- set ns.trouve = ns.trouve + [w] -%}{%- endif -%}
+        {%- endfor -%}
+        {%- endif -%}
+        {{ ns.trouve[0] if ns.trouve | count == 1 else '' }}
+      now_ts: '{{ as_timestamp(now()) | int(0) }}'
+      last_meta: '{{ states(''input_text.portail_lpr_last_event_id'') }}'
+      last_event_saved: '{{ last_meta.split(''#'')[0] if ''#'' in last_meta else last_meta
+        }}'
+      last_open_ts_legacy: '{{ (last_meta.split(''#'')[1] | int(0)) if ''#'' in last_meta
+        else 0 }}'
+      last_open_ts_helper: '{{ states(''input_text.portail_lpr_last_open_ts'') | int(0)
+        }}'
+      last_open_ts: '{{ [last_open_ts_legacy, last_open_ts_helper] | max }}'
+  - choose:
+    - conditions:
+      - condition: template
+        value_template: >-
+          {{ event_id != last_event_saved
+             and (plaque_autorisee | string) != ''
+             and ((now_ts - last_open_ts) >= 120
+                  or states('input_text.portail_lpr_last_plate') != (plaque_autorisee | string))
+             and (states('input_text.portail_lpr_last_plate') != (plaque_autorisee | string)
+                  or (as_timestamp(now()) - as_timestamp(states.input_text.portail_lpr_last_plate.last_changed)) >= 300) }}
+      sequence:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.portail_lpr_last_event_id
+        data:
+          value: '{{ event_id ~ ''#'' ~ now_ts }}'
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.portail_lpr_last_plate
+        data:
+          value: '{{ plaque_autorisee | string }}'
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.portail_lpr_last_open_ts
+        data:
+          value: '{{ now_ts }}'
+      - action: cover.open_cover
+        target:
+          entity_id: cover.portail
+      - action: notify.mobile_app_TON_TELEPHONE
+        data:
+          title: Portail ouvert (LPR)
+          message: >-
+            {%- set a = plaque_autorisee | string -%}
+            Plaque autorisee detectee : {{ a[0:2] ~ '-' ~ a[2:5] ~ '-' ~ a[5:7] if a | length == 7 else a }}
+            {%- if (plaque_cle | string) != a %} (lue {{ plaque_normalisee }}){% endif %}
+          data:
+            image: /api/frigate/notifications/{{ event_id }}/snapshot.jpg
+            clickAction: /api/frigate/notifications/{{ event_id }}/snapshot.jpg
+  mode: single
+- id: '1777994100001'
+  alias: 'Portail : Cooldown global sur ouverture'
+  description: >-
+    Note l'heure de chaque ordre d'ouverture du portail, quelle que soit la
+    source (RFLink, MagentApp, LPR, boutons ESPHome) : cooldown LPR et blocage
+    de la Tapo Ouest. cover.portail (RFLink) reste a ouvert tant que personne
+    n'envoie fermer, son etat seul ne suffit pas.
+  triggers:
+  - trigger: state
+    entity_id:
+    - cover.portail
+    to: opening
+  - trigger: state
+    entity_id:
+    - cover.portail
+    to: open
+  - trigger: event
+    event_type: call_service
+    event_data:
+      domain: cover
+      service: open_cover
+    id: commande
+  - trigger: state
+    entity_id:
+    - button.TON_BOUTON_ouvrir_portail_433mhz
+    - button.TON_BOUTON_ouverture_portail_relais_local
+    not_from:
+    - unavailable
+    - unknown
+    not_to:
+    - unavailable
+    - unknown
+  conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.id != 'commande'
+         or 'portail' in (trigger.event.data.service_data.entity_id | default('') | string) }}
+  actions:
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.portail_lpr_last_open_ts
+    data:
+      value: '{{ as_timestamp(now()) | int(0) }}'
+  mode: single
+
+- id: tapo_ouest_preset_allee_est_20261113
+  alias: 'Tapo : viser la copro si ça bouge dans l''allée Est, sinon la rue'
+  description: >-
+    Voiture en mouvement dans la zone Frigate allee_est (SUV gare masque) :
+    preset copro de la Tapo Ouest, retour au preset rue 60 s apres. Pas de
+    copro si le mouvement commence dans les 90 s qui suivent une ouverture du
+    portail : c'est une voiture qui arrive, deja lue cote rue. Reaffirme au
+    demarrage et toutes les 10 min si la camera a ete bougee a la main.
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.mouvement_allee_est
+    to:
+    - 'on'
+    - 'off'
+  - trigger: homeassistant
+    event: start
+  - trigger: time_pattern
+    minutes: /10
+  conditions: []
+  actions:
+  - action: mqtt.publish
+    data:
+      topic: frigate/cameraOuest/ptz
+      payload: >-
+        {%- set on = is_state('binary_sensor.mouvement_allee_est', 'on') -%}
+        {%- set ouvert = states('input_text.portail_lpr_last_open_ts') | int(0) -%}
+        {%- set debut = as_timestamp(states.binary_sensor.mouvement_allee_est.last_changed, 0) -%}
+        {%- set arrivee = ouvert > 0 and 0 <= debut - ouvert <= 90 -%}
+        preset_{{ 'copro' if on and not arrivee else 'rue' }}
+  mode: queued
+
+- id: ops_frigate_watchdog_20261115
+  alias: 'Ops Discord : Frigate relancé par le chien de garde'
+  description: >-
+    frigate-watchdog.timer (serveur) relance Frigate quand une camera est
+    figee, qu'une capture fuit en memoire ou que l'API ne repond plus, et
+    publie la raison sur MQTT homelab/frigate_watchdog.
+  triggers:
+  - trigger: mqtt
+    topic: homelab/frigate_watchdog
+  conditions:
+  - condition: template
+    value_template: "{{ 'ignorer' not in trigger.payload }}"
+  actions:
+  - action: script.discord_ops_notify
+    data:
+      level: warning
+      title: Frigate relancé
+      details: '{{ trigger.payload }}'
+  mode: queued

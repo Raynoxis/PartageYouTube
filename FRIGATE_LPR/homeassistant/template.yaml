@@ -1,0 +1,13 @@
+# A ajouter a template.yaml : capteur "une voiture bouge dans l'allee", alimente par la zone Frigate.
+- triggers:
+    - trigger: mqtt
+      topic: frigate/allee_est/all/active
+  binary_sensor:
+    # Voiture en mouvement dans la zone Frigate allee_est (camera Est). Reste
+    # actif 60 s : une voiture qui part attend souvent le portail immobile
+    # (2026-11-13 07:04, la Tapo revenait sur la rue a 30 s).
+    - name: "Mouvement allée Est"
+      unique_id: mouvement_allee_est_frigate
+      device_class: motion
+      state: "{{ trigger.payload | int(0) > 0 }}"
+      delay_off: "00:01:00"
