@@ -2,7 +2,9 @@
 
   python3 rejouer_tolerance.py /chemin/vers/frigate.db "AA-123-AA,BB-456-BB"
 
-Meme regle que l'automatisation : exacte, ou toleree a une erreur pres
+Meme regle que l'automatisation : la lecture est ramenee a la premiere plaque
+au format AA123AA qu'elle contient (un F ou un caractere parasite autour ne
+compte pas), puis elle doit etre exacte, ou toleree a une erreur pres
 (lettre en trop, en moins ou fausse) pour une lecture d'au moins 6
 caracteres, W et V comptant pour un seul caractere, de meme que Q, O, D
 et 0 ; si deux plaques de la liste conviennent, rien ne s'ouvre.
@@ -18,8 +20,18 @@ import sys
 CANON = str.maketrans({"Q": "O", "D": "O", "0": "O", "W": "V"})
 
 
+PLAQUE_FR = re.compile("[A-Z]{2}[0-9]{3}[A-Z]{2}")
+
+
 def norm(p):
     return re.sub("[^A-Z0-9]", "", (p or "").upper())
+
+
+def cle(p):
+    """Comme l'automatisation : la premiere plaque AA123AA trouvee dans la lecture, sinon la lecture entiere."""
+    p = norm(p)
+    trouve = PLAQUE_FR.search(p)
+    return trouve.group(0) if trouve else p
 
 
 def distance(a, b):
@@ -41,13 +53,13 @@ def autorisee(lue, liste):
 
 
 def main(db, liste_brute):
-    liste = [norm(p) for p in liste_brute.split(",") if norm(p)]
+    liste = [cle(p) for p in liste_brute.split(",") if cle(p)]
     base = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
     lectures = []
     for eid, sub, data in base.execute(
             "select id, sub_label, data from event where camera = 'cameraOuest'"
             " and label = 'license_plate' order by start_time"):
-        lue = norm(json.loads(data or "{}").get("recognized_license_plate") or sub)
+        lue = cle(json.loads(data or "{}").get("recognized_license_plate") or sub)
         if lue:
             lectures.append((eid, lue))
     exactes = [l for l in lectures if l[1] in liste]
